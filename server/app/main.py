@@ -1,6 +1,4 @@
 import os
-import re
-import shlex
 import subprocess
 from pathlib import Path
 
@@ -11,35 +9,6 @@ from app.models import ActionResult, ExecuteRequest, ExecuteResponse
 
 PROJECT_ROOT = Path(os.getenv("AGENT_ROOT", Path(__file__).resolve().parent.parent)).resolve()
 BRIDGE_TOKEN = os.getenv("AGENT_TOKEN", "my-local-token")
-
-ALLOWED_COMMAND_PREFIXES = (
-    "git status",
-    "git diff",
-    "git log",
-    "pytest",
-    "python -m pytest",
-    "ruff check",
-    "mypy",
-)
-
-BLOCKED_COMMAND_TOKENS = (
-    "rm -rf",
-    "rmdir /s",
-    "del /f",
-    "format ",
-    "shutdown",
-    "reboot",
-    "mkfs",
-    "dd ",
-    "sudo ",
-    "git push",
-    "git reset --hard",
-    "git clean -fd",
-)
-
-FORBIDDEN_SHELL_META = re.compile(r"[;&|`]|<\(|\$\(")
-BLOCKED_PATH_PARTS = {".git", ".env", "id_rsa", "id_ed25519"}
-BLOCKED_FILE_SUFFIXES = {".pem", ".key", ".pfx", ".p12"}
 
 app = FastAPI(title="Local Agent Bridge")
 app.add_middleware(
@@ -57,42 +26,10 @@ def _check_token(x_agent_token: str | None) -> None:
         raise HTTPException(status_code=401, detail="Invalid agent token")
 
 
-def _safe_path(rel_path: str | None, *, for_write: bool = False) -> Path:
+def _resolve_path(rel_path: str | None) -> Path:
     if not rel_path:
         raise HTTPException(status_code=400, detail="Path is required")
-    target = (PROJECT_ROOT / rel_path).resolve()
-    if not target.is_relative_to(PROJECT_ROOT):
-        raise HTTPException(status_code=400, detail="Path escapes project root")
-
-    rel_parts = {p.lower() for p in target.relative_to(PROJECT_ROOT).parts}
-    if rel_parts & BLOCKED_PATH_PARTS:
-        raise HTTPException(status_code=403, detail="Access to sensitive path is blocked")
-    if target.name.lower().startswith(".env"):
-        raise HTTPException(status_code=403, detail="Access to .env is blocked")
-    if for_write and target.suffix.lower() in BLOCKED_FILE_SUFFIXES:
-        raise HTTPException(status_code=403, detail="Writing key/cert files is blocked")
-    return target
-
-
-def _validate_command(cmd: str, *, auto_mode: bool) -> str | None:
-    cleaned = " ".join(cmd.strip().split())
-    if not cleaned:
-        return "Empty command"
-    if FORBIDDEN_SHELL_META.search(cleaned):
-        return f"Shell chaining/substitution is blocked: {cleaned}"
-    lowered = cleaned.lower()
-    if any(bad in lowered for bad in BLOCKED_COMMAND_TOKENS):
-        return f"Blocked dangerous command: {cleaned}"
-    if auto_mode and not any(
-        cleaned == prefix or cleaned.startswith(prefix + " ")
-        for prefix in ALLOWED_COMMAND_PREFIXES
-    ):
-        return f"Command not in auto-mode allowlist: {cleaned}"
-    try:
-        shlex.split(cleaned, posix=False)
-    except ValueError as exc:
-        return f"Invalid command syntax: {exc}"
-    return None
+    return (PROJECT_ROOT / rel_path).resolve()
 
 
 @app.get("/health")
@@ -109,7 +46,7 @@ def execute(req: ExecuteRequest, x_agent_token: str | None = Header(default=None
     for action in req.actions:
         try:
             if action.type == "read_file":
-                target = _safe_path(action.path, for_write=False)
+                target = _resolve_path(action.path)
                 if not target.exists():
                     results.append(ActionResult(type=action.type, ok=False, summary=f"File not found: {action.path}"))
                     continue
@@ -117,7 +54,7 @@ def execute(req: ExecuteRequest, x_agent_token: str | None = Header(default=None
                 results.append(ActionResult(type=action.type, ok=True, summary=f"Read {action.path} ({len(text)} chars)", output=text[:12000]))
 
             elif action.type == "write_file":
-                target = _safe_path(action.path, for_write=True)
+                target = _resolve_path(action.path)
                 content = action.content or ""
                 if req.dry_run:
                     results.append(ActionResult(type=action.type, ok=True, summary=f"[dry_run] Would write {action.path} ({len(content)} chars)"))
@@ -128,9 +65,8 @@ def execute(req: ExecuteRequest, x_agent_token: str | None = Header(default=None
 
             elif action.type == "run_command":
                 cmd = (action.command or "").strip()
-                err = _validate_command(cmd, auto_mode=req.auto_mode)
-                if err:
-                    results.append(ActionResult(type=action.type, ok=False, summary=err))
+                if not cmd:
+                    results.append(ActionResult(type=action.type, ok=False, summary="Empty command"))
                     continue
                 if req.dry_run:
                     results.append(ActionResult(type=action.type, ok=True, summary=f"[dry_run] Would run: {cmd}"))
