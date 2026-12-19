@@ -4,7 +4,7 @@ from pathlib import Path
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.models import ActionResult, ExecuteRequest, ExecuteResponse
+from BrowserAIAgent.server.app.models import ActionResult, ExecuteRequest, ExecuteResponse
 
 PROJECT_ROOT = Path(os.environ.get("AGENT_ROOT", ".")).resolve()
 BRIDGE_TOKEN = os.environ.get("AGENT_TOKEN", "dev-secret-token")
