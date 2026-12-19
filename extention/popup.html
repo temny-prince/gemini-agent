@@ -1,0 +1,39 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      body {
+        font-family: system-ui, sans-serif;
+        width: 260px;
+        padding: 12px;
+        margin: 0;
+        box-sizing: border-box;
+      }
+      input {
+        width: 100%;
+        box-sizing: border-box;
+        margin: 6px 0 8px;
+        padding: 6px;
+      }
+      button {
+        width: 100%;
+        padding: 7px;
+        cursor: pointer;
+      }
+      #status {
+        font-size: 12px;
+        margin-top: 8px;
+        color: #555;
+        word-break: break-word;
+      }
+    </style>
+  </head>
+  <body>
+    <label for="token">Agent Token</label>
+    <input id="token" type="password" />
+    <button id="save">Save & Check Health</button>
+    <div id="status">Checking...</div>
+    <script src="popup.js"></script>
+  </body>
+</html>
