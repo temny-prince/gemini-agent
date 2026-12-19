@@ -1,81 +1,79 @@
-# Byte-compiled / optimized / DLL files
-__pycache__/
-*.py[cod]
-*$py.class
+# Gemini Agent Bridge
 
-# C extensions
-*.so
+Локальный мост между браузерным расширением (Chrome, Manifest V3) и FastAPI-сервером. Позволяет AI-агенту в браузере напрямую читать и записывать файлы проекта, а также выполнять команды в терминале.
 
-# Distribution / packaging
-.Python
-build/
-develop-eggs/
-dist/
-downloads/
-eggs/
-.eggs/
-lib/
-lib64/
-parts/
-sdist/
-var/
-wheels/
-share/python-wheels/
-*.egg-info/
-.installed.cfg
-*.egg
-MANIFEST
+## Структура проекта
 
-# Virtual environments
-.env
-.venv
-env/
-venv/
-ENV/
-env.bak/
-venv.bak/
-conda/
+- `server/` — локальный FastAPI-сервер.
+  - `app/main.py` — маршруты `/health` и `/execute`, проверка токена авторизации, выполнение действий.
+  - `app/models.py` — Pydantic-модели запросов и ответов.
+- `extention/` — расширение для браузеров на базе Chromium.
+  - `manifest.json` — конфигурация Manifest V3.
+  - `background.js` — service worker для запросов к локальному серверу.
+  - `content.js` — парсинг блоков `agent_actions` на странице, панель управления и отправка отчётов обратно в чат.
+  - `popup.html`, `popup.js` — интерфейс для настройки токена и проверки соединения.
+- `prompt.txt` — системный промпт для модели.
 
-# Environment variables / secrets
-.env.*
-!.env.example
-*.pem
-*.key
-secrets/
+## Требования
 
-# Testing & coverage
-.tox/
-.nox/
-.coverage
-.coverage.*
-.cache
-nosetests.xml
-coverage.xml
-*.cover
-*.py,cover
-.hypothesis/
-.pytest_cache/
-.ruff_cache/
-.mypy_cache/
-.dmypy.json
-dmypy.json
+- Python 3.11+
+- Пакеты: `fastapi`, `uvicorn`, `pydantic`
+- Браузер на базе Chromium (Chrome, Edge, Brave)
 
-# Jupyter Notebook
-.ipynb_checkpoints
+## Установка и запуск сервера
 
-# Django / Flask / databases
-*.log
-*.sqlite3
-*.db
-db.sqlite3
-media/
-staticfiles/
+Перейдите в каталог `server/`, установите зависимости и запустите Uvicorn:
 
-# IDEs & editors
-.vscode/
-.idea/
-*.swp
-*.swo
-*~
-.DS_Store
-Thumbs.db
+```bash
+cd server
+pip install fastapi uvicorn pydantic
+uvicorn app.main:app --host 127.0.0.1 --port 8765 --reload
+```
+
+Переменные окружения (опционально):
+
+- `AGENT_ROOT` — рабочая директория для команд и относительных путей (по умолчанию: `server/`).
+- `AGENT_TOKEN` — токен для заголовка `X-Agent-Token` (по умолчанию: `my-local-token`).
+
+Проверка работы сервера:
+
+```bash
+curl -H "X-Agent-Token: my-local-token" [http://127.0.0.1:8765/health](http://127.0.0.1:8765/health)
+```
+
+## Установка расширения
+
+1. Откройте `chrome://extensions`.
+2. Включите режим разработчика (Developer mode).
+3. Нажмите **Загрузить распакованное расширение** и выберите папку `extention/`.
+4. Откройте popup-окно расширения, укажите `AGENT_TOKEN` (должен совпадать с серверным) и проверьте соединение.
+
+## Формат действий
+
+Модель возвращает инструкции в JSON внутри блока `agent_actions`:
+
+```json
+{
+  "actions": [
+    {
+      "type": "run_command",
+      "command": "git status --short",
+      "timeout_sec": 15
+    }
+  ]
+}
+```
+
+Поддерживаемые типы:
+
+- `read_file` — чтение файла (вывод обрезается до 12 000 символов).
+- `write_file` — запись файла (создаёт промежуточные каталоги при необходимости).
+- `run_command` — выполнение команды через `subprocess.run(..., shell=True)` в каталоге `AGENT_ROOT`.
+
+Флаг `dry_run: true` позволяет проверить список действий без реальной записи файлов и запуска команд.
+
+## Безопасность
+
+В текущей версии `server/app/main.py` фильтры команд, белые списки, запреты на метасимволы оболочки и песочница путей отключены. Единственная активная проверка — заголовок `X-Agent-Token`.
+
+Рекомендуется запускать сервер только на `127.0.0.1` и проверять команды перед подтверждением выполнения.
